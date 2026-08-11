@@ -1,0 +1,126 @@
+credit idea - https://www.youtube.com/watch?v=tICDiXe8_Vc
+	    - https://www.youtube.com/watch?v=DZfv0YgLJ2Q
+	    - https://www.youtube.com/watch?v=h1mnXijr7jM
+	    - https://www.youtube.com/watch?v=-WDRaRUjRMg
+
+Chess (cuz i have a skill issue in playing chess but im good at making AIs)
+
+
+1. Delivery Phases (scope)
+	A. Functional human vs human GUI
+	B. Basic classical opponent, reliable timed search
+	C. Incremental classical search/eval upgrades
+	D. Dataset prep + small supervised CNN experiment
+	E. CNN evaluator plugged into the same alpha-beta search
+	F. Optional research projects (designed later, after seeing results)
+
+	- excluded from main scope: self-play, policy heads, MCTS, custom Zobrist hashing, big resnets, online play, native-code optimization
+
+2. Architecture
+	- python-chess.Board is the ONLY source of truth for position/legal moves/outcomes
+		- UI just renders state + submits candidate moves, doesn't keep its own rules model
+	- package layout
+		- core/ -> game session, move submission, promotion, undo, restart, status
+		- ui/ -> board geometry, rendering, input, highlights, controls, orientation
+		- engines/ -> shared engine contracts + search result types
+		- engines/classical/ -> alpha-beta search, move ordering, transposition table, handcrafted eval
+		- engines/neural/ -> position encoding, model, training pipeline, neural evaluator adapter
+		- tests/ -> unit + integration tests matching the boundaries above
+	- engine contract: choose_move(board, limits) -> SearchResult
+		- limits = move deadline + cancellation signal
+		- board gets copied before search
+		- SearchResult = move, score, completed depth, elapsed time, node count, nodes/sec, principal variation
+
+3. First Playable Milestone (v1 GUI, detailed)
+	- resizable 8x8 board, rank/file labels, configured light/dark colors
+	- attributed piece images from bundled assets
+	- click-to-select, click-to-move input
+	- legal-destination + last-move highlighting
+	- promotion chooser
+	- status text: turn, check, checkmate, stalemate, draw reason
+	- undo, restart, instant board-flip controls
+	- input flow: mouse pos -> square (using current orientation) -> checked against board.legal_moves -> resolve promotion -> push move -> re-render
+	- status uses board.outcome(claim_draw=True), so claimable 50-move/threefold draws DO end the local game
+	- terminal positions reject further moves until undo/restart
+	- invalid clicks just get ignored, no crash
+	- missing/corrupt assets -> clear startup error, not a silent failure
+	- v1 excludes: drag-and-drop, animation, sound, clocks, PGN browsing, autosave, online play, AI
+
+4. Classical Engine (build order)
+	- negamax + alpha-beta, scores from side-to-move perspective
+	1. material eval + fixed-depth negamax
+	2. iterative deepening w/ deadline, falls back to last fully completed depth
+	3. move ordering: previous PV move -> TT move -> promotions -> captures
+	4. transposition table keyed by chess.polyglot.zobrist_hash(board), stores depth/score/bound type/best move
+	5. quiescence search over captures + promotions (in-check positions search all legal evasions)
+	6. piece-square tables, pawn structure, mobility, king safety -> add + measure ONE AT A TIME
+
+	- search worker: single background thread, bounded request queue, cancellation event, no parallel search yet
+		- UI only accepts a result if the live position still matches what was searched
+		- cancellation covers undo, restart, app shutdown
+		- moving search to its own process = later, only if profiling says so
+
+	- correctness checklist for search
+		- normalize mate-distance scores properly
+		- score terminal states BEFORE static eval kicks in
+		- honor time/cancellation checks
+		- never mutate the input board
+		- bound quiescence search (no runaway)
+	- optional/profiling-driven only: killer/history heuristics, aspiration windows, null-move pruning, native-code optimization
+
+5. Neural Evaluator
+	- small supervised CNN, predicts win/draw/loss probs relative to side to move
+	- search turns that into a scalar, e.g. P(win) - P(loss)
+	- checkmates/draws stay exact search results, never handed to the model
+
+	- input planes
+		- 12 piece/color planes
+		- side to move
+		- 4 castling rights planes
+		- 1 en passant target plane (all zero if none)
+		- 1 constant plane = halfmove clock, clipped to 100, divided by 100
+		- constant boolean planes: repeated position, claimable threefold
+
+	- labels = outcomes from valid standard Lichess games
+		- .pgn.zst parsed as streams
+		- SAMPLE positions, don't keep every adjacent ply
+		- split train/val/test by WHOLE GAME (avoid leakage)
+		- prove pipeline on a tiny dataset first, then move to versioned memory-mappable shards instead of one giant compressed archive
+
+	- training tracks: val cross-entropy, WDL accuracy, calibration, prediction distribution
+		- tiny-data overfit check = sanity check that model+loop can actually learn
+	- engine-eval labels (instead of game outcome) = separate future experiment, not now
+
+	- inference cached by position hash
+	- benchmark CPU vs CUDA (single-position GPU calls inside sequential alpha-beta can actually be SLOWER than CPU)
+	- expect the neural engine to search fewer nodes than the handcrafted one
+
+6. Comparison Method (classical vs neural, apples to apples)
+	- both must share: legal-move generator, alpha-beta implementation/features, move-time limit, opening set + color balance, hardware, match harness
+	- report: legal completion rate, crashes/timeouts, depth, nodes, nodes/sec, outcomes, neural prediction quality
+	- need a reproducible match set BEFORE making any strength claims
+
+7. Dependencies (by phase)
+	- v1: python-chess, pygame, pytest
+	- classical engine: stdlib + python-chess (NumPy only if benchmarks justify it)
+	- neural phase: numpy, zstandard, torch, TensorBoard (optional)
+	- also: pyproject.toml, deterministic test seeds, versioned model/data formats, asset licensing/attribution
+	- GUI must stay installable WITHOUT PyTorch
+
+8. Verification / Testing
+	- core: legal/illegal move submission, promotion, undo/restart, terminal states from known FENs
+	- UI logic: square/pixel conversion (both orientations), selection, promotion flow
+	- classical engine: returns legal moves, doesn't mutate input, finds basic mates/tactics, respects deadline/cancellation, scores terminal states right, TT bounds used correctly
+	- neural: exact encoder planes for known FENs, game-level split isolation, model shapes, serialization, tiny-dataset overfit
+	- integration: short AI vs AI games, assert legal completion, no crashes
+	- NOT duplicating full python-chess perft suite, just pin a compatible version + test own integration
+	- every phase ends with automated tests + a short manual acceptance checklist
+
+9. Corrections to the Original Plan (v1 -> v2 changes)
+	- legal move gen stays delegated to python-chess (reimplementing piece rules = redundant bug source)
+	- CNN is an EVALUATOR, not a full move-selector -> both AI styles share the same alpha-beta search (not two separate systems)
+	- python-chess already has Polyglot-compatible Zobrist hashing built in -> don't need custom hashing
+	- NumPy doesn't auto-speed-up Python-object-heavy recursive search, and Numba can't directly compile python-chess objects (matches what v1 notes already guessed)
+	- human game outcomes = stable WDL labels but NOISY as a signal for any single position's quality
+	- dropped left-right board mirror augmentation -> castling rights/en passant break that symmetry, risk of mislabeled positions
+	- self-play is NOT just "turn it on" -> only counts as AlphaZero-style improvement if policy/value heads + search + RL loop are all separately designed first (this is why self-play stays out of main scope for now)

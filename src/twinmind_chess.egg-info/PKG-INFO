@@ -1,0 +1,18 @@
+Metadata-Version: 2.4
+Name: twinmind-chess
+Version: 0.1.0
+Summary: A learning-focused chess GUI and engine project
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: chess
+Requires-Dist: pygame
+Provides-Extra: test
+Requires-Dist: pytest; extra == "test"
+
+# Twinmind Chess
+
+Twinmind Chess is a learning-focused Python chess project. Phase one builds a
+local human-vs-human Pygame application.
+
+Full setup instructions and a guided code walkthrough will be added with the
+phase-one interface.

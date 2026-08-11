@@ -1,0 +1,8 @@
+README.md
+pyproject.toml
+src/twinmind_chess/__init__.py
+src/twinmind_chess.egg-info/PKG-INFO
+src/twinmind_chess.egg-info/SOURCES.txt
+src/twinmind_chess.egg-info/dependency_links.txt
+src/twinmind_chess.egg-info/requires.txt
+src/twinmind_chess.egg-info/top_level.txt
